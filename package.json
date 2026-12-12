@@ -1,0 +1,39 @@
+{
+  "name": "anti-deepfake-app",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "eslint"
+  },
+  "dependencies": {
+    "@tanstack/react-query": "^5.101.4",
+    "crypto-js": "^4.2.0",
+    "exifreader": "^4.53.0",
+    "lucide-react": "^1.29.0",
+    "next": "16.3.0",
+    "pinata-web3": "^0.5.4",
+    "react": "19.2.8",
+    "react-dom": "19.2.8",
+    "recharts": "^3.11.3",
+    "viem": "^2.55.11",
+    "wagmi": "^3.7.6"
+  },
+  "devDependencies": {
+    "@nomicfoundation/hardhat-toolbox": "^5.0.0",
+    "@tailwindcss/postcss": "^4",
+    "@types/crypto-js": "^4.2.2",
+    "@types/node": "^20",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "dotenv": "^18.0.9",
+    "eslint": "^9",
+    "eslint-config-next": "16.3.0",
+    "ethers": "^6.17.0",
+    "hardhat": "^2.29.1",
+    "tailwindcss": "^4",
+    "typescript": "^5"
+  }
+}
