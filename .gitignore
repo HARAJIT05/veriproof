@@ -58,3 +58,7 @@ __pycache__/
 CLAUDE.md
 AGENTS.md
 context.md
+
+# local documents & reports
+*.pdf
+*.docx

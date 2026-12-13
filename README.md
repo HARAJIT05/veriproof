@@ -50,7 +50,6 @@ Verification UI ─▶ /verify/blockchain  ──▶ getMedia(hash) on-chain + l
 - **Offline Bundled Cactus Mirage (`/api/analyze`):** Uses `scripts/local_mirage.py` over ctypes to load `./model_mirage/mirage.cact` and prebuilt native libraries (`macos-arm64`, `macos-x86_64`, `linux-arm64`, `linux-x86_64`) without `pip install cactus` or internet access.
 - **Forensic Pipeline & Baseline Comparisons (`/api/forensic`):** Scans EXIF/XMP/PNG/C2PA signatures (OpenAI/ChatGPT, Google SynthID/Imagen, Midjourney, Stable Diffusion, ComfyUI, Firefly, Flux), validates camera plausibility and exposure, decodes slightly truncated JPEGs safely (`LOAD_TRUNCATED_IMAGES = True`), and shows **Authentic Image vs. Current Image vs. Difference** across all 7 forensic sections.
 - **Standalone CLI Tools:** Zero-dependency `verify.py` for on-chain lookup plus direct Python CLI execution for `scripts/analyze_image.py` and `scripts/forensic_analysis.py`.
-- **Project Documentation:** Includes Brainware University formatted reports in [Veriproof_Project_Report.pdf](Veriproof_Project_Report.pdf) and [Veriproof_Project_Report.docx](Veriproof_Project_Report.docx).
 
 ---
 
@@ -208,8 +207,6 @@ Once a file is pinned to IPFS, anyone you share the **CID** (via **Copy CID**) w
 │   ├── components/                   # CameraCapture, FileDropZone, ForensicAnalysisSection, etc.
 │   └── utils/                        # hashHelper.ts, web3Config.ts, forensicTypes.ts, ABI
 ├── verify.py                         # Zero-dependency CLI verification script
-├── Veriproof_Project_Report.pdf      # Formatted technical project report (PDF)
-├── Veriproof_Project_Report.docx     # Editable technical project report (DOCX)
 ├── .env.example                      # Environment variable template
 └── hardhat.config.js                 # Hardhat configuration
 ```
