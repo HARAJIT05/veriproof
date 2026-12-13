@@ -14,6 +14,8 @@ import {
   localLedger,
   mediaRegistryContractConfig,
   OnChainRecord,
+  getIpfsGatewayUrl,
+  getIpfsIoUrl,
 } from '@/utils/web3Config';
 import { usePublicClient, useAccount } from 'wagmi';
 import { FileDropZone } from '@/components/FileDropZone';
@@ -344,10 +346,40 @@ export default function BlockchainVerifyPage() {
                   </div>
                 </div>
                 <div className="grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-[var(--separator-subtle)]">
-                  <div className="p-5 space-y-1">
-                    <div className="text-xs text-[var(--label-2)]">IPFS CID</div>
-                    <div className="font-mono text-[13px] text-[var(--label)] break-all flex items-center gap-2">
-                      <span>{onChain.ipfsCID}</span>
+                  <div className="p-5 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs text-[var(--label-2)]">Uploaded Media Link (IPFS)</span>
+                      <div className="flex items-center gap-3">
+                        <a
+                          href={getIpfsGatewayUrl(onChain.ipfsCID)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-xs font-medium text-[var(--accent-text)] hover:underline"
+                        >
+                          <span>Pinata</span>
+                          <ExternalLink className="w-3.5 h-3.5 stroke-[1.5]" />
+                        </a>
+                        <a
+                          href={getIpfsIoUrl(onChain.ipfsCID)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-xs font-medium text-[var(--accent-text)] hover:underline"
+                        >
+                          <span>ipfs.io</span>
+                          <ExternalLink className="w-3.5 h-3.5 stroke-[1.5]" />
+                        </a>
+                      </div>
+                    </div>
+                    <a
+                      href={getIpfsGatewayUrl(onChain.ipfsCID)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="block font-mono text-[13px] text-[var(--accent-text)] hover:underline break-all"
+                    >
+                      {getIpfsGatewayUrl(onChain.ipfsCID)}
+                    </a>
+                    <div className="font-mono text-xs text-[var(--label-2)] break-all flex items-center gap-2">
+                      <span>CID: {onChain.ipfsCID}</span>
                       <button
                         type="button"
                         onClick={() => copyToClipboard(onChain.ipfsCID, 'cid')}
@@ -360,15 +392,6 @@ export default function BlockchainVerifyPage() {
                           <Copy className="w-3.5 h-3.5 stroke-[1.5]" />
                         )}
                       </button>
-                      <a
-                        href={`https://${process.env.NEXT_PUBLIC_GATEWAY_URL || 'gateway.pinata.cloud'}/ipfs/${onChain.ipfsCID}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-[var(--accent-text)] hover:opacity-80 shrink-0"
-                        aria-label="Open IPFS CID"
-                      >
-                        <ExternalLink className="w-3.5 h-3.5 stroke-[1.5]" />
-                      </a>
                     </div>
                   </div>
                   <div className="p-5 space-y-1">
@@ -518,8 +541,83 @@ export default function BlockchainVerifyPage() {
                 </div>
                 <div className="divide-y divide-[var(--separator-subtle)]">
                   <div className="px-5 py-3 space-y-0.5">
-                    <dt className="text-xs text-[var(--label-2)]">IPFS CID</dt>
-                    <dd className="font-mono text-[var(--label)] break-all">{result.localRecord.ipfsCID}</dd>
+                    <div className="flex items-center justify-between gap-2">
+                      <dt className="text-xs text-[var(--label-2)]">Uploaded Media Link (IPFS)</dt>
+                      <div className="flex items-center gap-3">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            copyToClipboard(getIpfsGatewayUrl(result.localRecord!.ipfsCID), 'local-cid')
+                          }
+                          className="inline-flex items-center gap-1 text-xs font-medium text-[var(--accent-text)] hover:opacity-80 cursor-pointer"
+                        >
+                          {copiedKey === 'local-cid' ? (
+                            <>
+                              <Check className="w-3.5 h-3.5 text-[var(--green-text)] stroke-[1.5]" />
+                              <span className="text-[var(--green-text)]">Copied</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="w-3.5 h-3.5 stroke-[1.5]" />
+                              <span>Copy URL</span>
+                            </>
+                          )}
+                        </button>
+                        <a
+                          href={getIpfsGatewayUrl(result.localRecord.ipfsCID)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-xs font-medium text-[var(--accent-text)] hover:underline"
+                        >
+                          <span>Open Media</span>
+                          <ExternalLink className="w-3.5 h-3.5 stroke-[1.5]" />
+                        </a>
+                        <a
+                          href={getIpfsIoUrl(result.localRecord.ipfsCID)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-xs font-medium text-[var(--accent-text)] hover:underline"
+                        >
+                          <span>ipfs.io</span>
+                          <ExternalLink className="w-3.5 h-3.5 stroke-[1.5]" />
+                        </a>
+                      </div>
+                    </div>
+                    <dd className="space-y-1">
+                      <a
+                        href={getIpfsGatewayUrl(result.localRecord.ipfsCID)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="block font-mono text-[13px] text-[var(--accent-text)] hover:underline break-all"
+                      >
+                        {getIpfsGatewayUrl(result.localRecord.ipfsCID)}
+                      </a>
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="font-mono text-xs text-[var(--label-2)] break-all">
+                          CID: {result.localRecord.ipfsCID}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            copyToClipboard(result.localRecord!.ipfsCID, 'local-cid-only')
+                          }
+                          className="inline-flex items-center gap-1 text-xs font-medium text-[var(--accent-text)] hover:opacity-80 cursor-pointer shrink-0"
+                          aria-label="Copy IPFS CID"
+                        >
+                          {copiedKey === 'local-cid-only' ? (
+                            <>
+                              <Check className="w-3.5 h-3.5 text-[var(--green-text)] stroke-[1.5]" />
+                              <span className="text-[var(--green-text)]">Copied CID</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="w-3.5 h-3.5 stroke-[1.5]" />
+                              <span>Copy CID</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    </dd>
                   </div>
                   <div className="px-5 py-3 space-y-0.5">
                     <dt className="text-xs text-[var(--label-2)]">Location</dt>

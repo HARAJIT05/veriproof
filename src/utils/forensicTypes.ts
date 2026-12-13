@@ -30,6 +30,7 @@ export interface FrequencyResult {
   hf_lf_ratio: number;
   spectrum_image_b64: string;
   num_suspicious_peaks: number;
+  num_2d_spikes?: number;
   freq_heatmap_b64: string;
   freq_hotspots: Region[];
   freq_window_size: number;
@@ -132,6 +133,9 @@ export interface MetadataConsistencyCheck {
 
 export interface MetadataConsistencyResult {
   has_exif: boolean;
+  has_camera_exif?: boolean;
+  has_c2pa?: boolean;
+  c2pa_verified_capture?: boolean;
   camera_make: string | null;
   camera_model: string | null;
   software: string | null;

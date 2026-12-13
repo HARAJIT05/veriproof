@@ -16,10 +16,10 @@
 **Veriproof** combines two complementary verification layers against AI-generated misinformation and synthetic media:
 
 1. **Cryptographic Origin Anchoring (`/`, `/verify/blockchain`)**  
-   When an image is captured in-app, its SHA-256 digest is computed directly in browser memory before upload. The asset is pinned to IPFS via Pinata (`/api/pinata`), and its hash, IPFS CID, GPS coordinates, and validator block timestamp are written to the `MediaRegistry` smart contract on the Polygon Amoy testnet. Any third party can drag and drop the file later to confirm bit-exact provenance.
+   When an image is captured or uploaded on `/`, its SHA-256 digest is computed directly in browser memory before transmission. The asset is pinned to IPFS via Pinata (`/api/pinata`), exposing direct gateway links and **`Copy CID`** actions, and its hash, IPFS CID, GPS coordinates, and timestamp can be anchored to `MediaRegistry.sol` on Polygon Amoy (or recorded in the browser demo ledger when no wallet is connected).
 
 2. **Offline AI & Forensic Inspection (`/verify/ai-detection`)**  
-   Even when an image was never anchored on-chain, Veriproof inspects it locally without external AI API calls. A bundled Cactus Mirage model (`./model_mirage/mirage.cact`) runs alongside a Python forensic pipeline (`scripts/forensic_analysis.py`) that cross-checks EXIF/XMP/PNG container metadata against visual plausibility, 2D FFT frequency spectra, Error Level Analysis (ELA), local noise variance, and double-JPEG compression artifacts.
+   Inspects any image locally without third-party AI APIs. A bundled Cactus Mirage model (`./model_mirage/mirage.cact`) runs alongside `scripts/forensic_analysis.py` to check EXIF/XMP/PNG container tags (including C2PA Content Credentials), camera exposure vs. scene lighting plausibility, 2D FFT frequency spectra, Error Level Analysis (ELA), noise consistency, JPEG Benford deviation, and color correlations — presented with per-section **Authentic Image vs. Current Image vs. Difference** comparison tables.
 
 ---
 
@@ -28,122 +28,155 @@
 ```
 Camera Capture ─▶ Client SHA-256 ─▶ /api/pinata (IPFS) ─▶ MediaRegistry.sol (Polygon Amoy)
                                                                   ↕
-Verification UI ─▶ /verify/blockchain  ──▶ getMedia(hash) on-chain + local demo ledger
-                └─▶ /verify/ai-detection ─▶ /api/analyze   (scripts/analyze_image.py + model_mirage)
-                                         └─▶ /api/forensic  (scripts/forensic_analysis.py)
+Verification UI ─▶ /verify/blockchain  ──▶ getMedia(hash) on-chain + local demo ledger + CID/URL copy
+                └─▶ /verify/ai-detection ─▶ /api/forensic  (scripts/forensic_analysis.py + model_mirage)
+                                         └─▶ /api/analyze   (scripts/analyze_image.py + model_mirage)
 ```
 
 | Layer | Stack |
 |---|---|
 | **Frontend** | Next.js 16.3 (App Router), React 19, TypeScript, Tailwind CSS v4, Recharts, Lucide React |
-| **Blockchain** | Polygon Amoy Testnet, Solidity 0.8.20, Hardhat, Wagmi v3, Viem v2 |
+| **Blockchain** | Polygon Amoy Testnet (`chainId: 80002`), Solidity 0.8.20, Hardhat, Wagmi v3, Viem v2 |
 | **Storage & Hashing** | Pinata IPFS (`pinata-web3`), client-side `crypto-js` SHA-256, `exifreader` |
 | **Offline Visual Model** | Bundled Cactus Mirage (`model_mirage/mirage.cact` + native `libcactus` binaries in `model_mirage/bin/`) |
-| **Forensics Engine** | Python (`numpy`, `scipy`, `pillow`) via `scripts/forensic_analysis.py` & `scripts/local_mirage.py` |
+| **Forensics Engine** | Python 3 (`numpy`, `scipy`, `pillow`) via `scripts/forensic_analysis.py` & `scripts/local_mirage.py` |
 
 ---
 
 ## ✨ Key Capabilities
 
-- **Zero-Upload Blockchain Verification (`/verify/blockchain`):** Computes SHA-256 locally in the browser and queries `getMedia(hash)` on `MediaRegistry.sol` (with an optional browser local-storage demo ledger when testing offline).
-- **Offline Bundled Cactus Mirage (`/api/analyze`):** Uses `scripts/local_mirage.py` over ctypes to load `./model_mirage/mirage.cact` and platform-matched native libraries (`macos-arm64`, `macos-x86_64`, `linux-arm64`, `linux-x86_64`) without requiring `pip install cactus` or internet access.
-- **Metadata & Visual Consistency Forensics (`/api/forensic`):** Inspects EXIF/XMP/PNG text chunks for generator markers (ComfyUI, Stable Diffusion, Midjourney, DALL-E, Firefly, Flux, Google SynthID/Imagen, C2PA algorithmic tags), validates camera hardware plausibility against Mirage visual predictions, and generates FFT, ELA, and noise charts.
-- **In-App Provenance Capture (`/`):** Captures live camera frames with browser geolocation (`latitude`, `longitude`, `accuracy`), pins via server-side `/api/pinata`, and anchors on Polygon Amoy.
-- **Standalone CLI Verifier (`verify.py`):** Zero-dependency Python script to hash and verify any image or SHA-256 digest against the on-chain contract from a terminal.
-- **Project Documentation:** Includes full academic documentation in [Veriproof_Project_Report.pdf](Veriproof_Project_Report.pdf) and [Veriproof_Project_Report.docx](Veriproof_Project_Report.docx).
+- **Capture, IPFS Pinning & Copyable Media Links (`/`):** Computes SHA-256 locally, pins to live Pinata IPFS (`/api/pinata`), displays clickable **Pinata** / **ipfs.io** URLs plus **`Copy CID`** and **`Copy Link`**, and keeps a persistent **Uploaded Media Links** card synced in local storage across captures.
+- **Zero-Upload Blockchain Verification (`/verify/blockchain`):** Computes SHA-256 in the browser and queries `getMedia(hash)` on `MediaRegistry.sol` plus the browser's local demo cache, displaying clickable Pinata / `ipfs.io` URLs, **`Copy CID`**, and EXIF metadata.
+- **Offline Bundled Cactus Mirage (`/api/analyze`):** Uses `scripts/local_mirage.py` over ctypes to load `./model_mirage/mirage.cact` and prebuilt native libraries (`macos-arm64`, `macos-x86_64`, `linux-arm64`, `linux-x86_64`) without `pip install cactus` or internet access.
+- **Forensic Pipeline & Baseline Comparisons (`/api/forensic`):** Scans EXIF/XMP/PNG/C2PA signatures (OpenAI/ChatGPT, Google SynthID/Imagen, Midjourney, Stable Diffusion, ComfyUI, Firefly, Flux), validates camera plausibility and exposure, decodes slightly truncated JPEGs safely (`LOAD_TRUNCATED_IMAGES = True`), and shows **Authentic Image vs. Current Image vs. Difference** across all 7 forensic sections.
+- **Standalone CLI Tools:** Zero-dependency `verify.py` for on-chain lookup plus direct Python CLI execution for `scripts/analyze_image.py` and `scripts/forensic_analysis.py`.
+- **Project Documentation:** Includes Brainware University formatted reports in [Veriproof_Project_Report.pdf](Veriproof_Project_Report.pdf) and [Veriproof_Project_Report.docx](Veriproof_Project_Report.docx).
 
 ---
 
-## 🚀 Getting Started
+## 🚀 Setup & Installation
 
 ### Prerequisites
 
 - **Node.js ≥ 18** and `npm`
-- **Python 3** with `numpy`, `scipy`, and `pillow` installed (needed for `/api/analyze` and `/api/forensic`)
-- Browser Web3 wallet (such as [MetaMask](https://metamask.io)) switched to Polygon Amoy Testnet (needed for live on-chain writes; read-only verification works without a wallet)
-- [Pinata](https://app.pinata.cloud) account & JWT token for IPFS pinning
+- **Python 3** with **`numpy`**, **`scipy`**, and **`pillow`** installed (required by `/api/analyze` and `/api/forensic`)
+- **Pinata Account JWT** from [app.pinata.cloud/developers/api-keys](https://app.pinata.cloud/developers/api-keys) for real IPFS uploads *(without it, `/api/pinata` falls back to offline simulated demo CIDs)*
+- **MetaMask (or compatible EVM wallet)** on Polygon Amoy Testnet *(optional — required only for writing on-chain transactions via **Connect Wallet**; read-only verification and AI forensics work with no wallet)*
 
-### 1. Clone & Install
+### 1. Clone the Repository & Install Node Dependencies
 
 ```bash
 git clone https://github.com/HARAJIT05/veriproof.git
 cd veriproof
 npm install
+```
+
+### 2. Install Python Dependencies
+
+Install directly into your system Python 3 or inside a dedicated virtual environment:
+
+```bash
+# Option A: System Python 3
+pip3 install numpy scipy pillow
+
+# Option B: Isolated virtual environment (recommended)
+python3 -m venv .venv
+source .venv/bin/activate
 pip install numpy scipy pillow
 ```
 
-> **Note:** The Cactus Mirage runtime and weights are already bundled under `model_mirage/` (`mirage.cact` plus `libcactus` native libraries), so no `cactus` pip package or HuggingFace download is needed.
+> **Note:** Cactus Mirage weights (`model_mirage/mirage.cact`, 21 MB) and native libraries (`model_mirage/bin/`) are already included in the repository. No `pip install cactus` or external model download is needed.
 
-### 2. Configure Environment
+### 3. Configure `.env.local`
+
+Create your local environment file from `.env.example` (`.env.local` is gitignored):
 
 ```bash
 cp .env.example .env.local
 ```
 
-Configure `.env.local`:
+Fill in `.env.local`:
+
+| Variable | Required? | Description |
+|---|---|---|
+| `PINATA_JWT` | Required for live IPFS | Your **Pinata JWT** token (`eyJ...`) — note `pinata-web3` requires the full JWT, not just the 20-char API key. Leaving this as placeholder triggers offline simulated `bafybeig...` CIDs. |
+| `NEXT_PUBLIC_GATEWAY_URL` | Optional | Your Pinata gateway host without `https://` (defaults to `gateway.pinata.cloud`). |
+| `POLYGON_AMOY_RPC` | Optional | Polygon Amoy RPC URL (defaults to `https://rpc-amoy.polygon.technology`; if that endpoint times out, use `https://polygon-amoy.drpc.org` or an Alchemy/Infura Amoy URL). |
+| `NEXT_PUBLIC_CONTRACT_ADDRESS` | Optional / Hardhat | `MediaRegistry` contract address. *(Deploy your own contract with Hardhat below for live public PolygonScan lookups, as the default example address has no deployed bytecode.)* |
+| `PRIVATE_KEY` | Hardhat deploy only | Deployer wallet private key used exclusively by `hardhat.config.js` when deploying `MediaRegistry.sol`. Never commit this. |
+
+Optional Python / Mirage runtime overrides (set in `.env.local` if using a virtual environment or custom model location):
 
 | Variable | Purpose |
 |---|---|
-| `PINATA_JWT` | Server-side Pinata JWT for `/api/pinata` uploads |
-| `NEXT_PUBLIC_GATEWAY_URL` | Pinata dedicated/public gateway hostname (e.g. `gateway.pinata.cloud`) |
-| `POLYGON_AMOY_RPC` | Polygon Amoy RPC URL (defaults to `https://rpc-amoy.polygon.technology`) |
-| `PRIVATE_KEY` | Deployer private key (used only when redeploying with Hardhat) |
-| `NEXT_PUBLIC_CONTRACT_ADDRESS` | Deployed `MediaRegistry` contract address |
+| `PYTHON_BIN` | Path to Python interpreter with `numpy`, `scipy`, and `pillow` (e.g., `/path/to/veriproof/.venv/bin/python`; defaults to `python3`). |
+| `MIRAGE_MODEL_DIR` | Directory containing `mirage.cact` (defaults to `./model_mirage`). |
+| `CACTUS_LIB_PATH` | Explicit shared library path override (`libcactus.dylib` / `libcactus.so`). |
 
-Optional runtime overrides for Python/Mirage execution:
+---
 
-| Variable | Purpose |
-|---|---|
-| `PYTHON_BIN` | Path to a specific Python interpreter/virtualenv having `numpy`, `scipy`, and `pillow` (defaults to `python3`) |
-| `MIRAGE_MODEL_DIR` | Override directory containing `mirage.cact` (defaults to `./model_mirage`) |
-| `CACTUS_LIB_PATH` | Explicit path override for `libcactus.dylib` / `libcactus.so` |
+## ▶️ How to Run
 
-### 3. Run the App
+### Option 1: Development Server (Recommended while editing)
 
 ```bash
-# Development server
 npm run dev
+```
 
-# Or production build & start
+### Option 2: Production Build & Start (Recommended for testing/demo)
+
+```bash
+npm run lint
 npm run build
-npm run start
+npm run start -- -p 3000
 ```
 
-Available web routes:
-- `http://localhost:3000/` — Live camera capture, IPFS pinning, and on-chain anchoring
-- `http://localhost:3000/verify` — Verification hub
-- `http://localhost:3000/verify/ai-detection` — Offline Cactus Mirage & forensic inspection
-- `http://localhost:3000/verify/blockchain` — Client-side SHA-256 & `MediaRegistry` lookup
+Once running, open in your browser:
 
----
+- **Capture & Upload to IPFS:** `http://localhost:3000/`
+- **Verification Hub:** `http://localhost:3000/verify`
+- **AI & Forensic Detection:** `http://localhost:3000/verify/ai-detection`
+- **Blockchain & CID Verification:** `http://localhost:3000/verify/blockchain`
 
-## 🔗 Smart Contract Deployment
-
-`MediaRegistry.sol` is deployed on the Polygon Amoy Testnet:
-
-> **Contract Address:** [`0x7F22b7d488914B02c01F54c33D62D2409540b641`](https://amoy.polygonscan.com/address/0x7F22b7d488914B02c01F54c33D62D2409540b641)
-
-To deploy your own contract instance:
+### Option 3: Direct Python CLI Execution (No Browser Needed)
 
 ```bash
-npx hardhat run contracts/scripts/deploy.js --network polygonAmoy
-```
+# 1. Run local Cactus Mirage visual inspection
+python3 scripts/analyze_image.py /path/to/image.jpg
 
-Update `NEXT_PUBLIC_CONTRACT_ADDRESS` in `.env.local` afterward.
+# 2. Run full forensic & metadata consistency pipeline (JSON output)
+python3 scripts/forensic_analysis.py /path/to/image.jpg
 
----
-
-## 🔍 CLI Verification (`verify.py`)
-
-Verify an image file or existing SHA-256 hash directly from your terminal using only Python's standard library:
-
-```bash
-# Verify by image file path
+# 3. Verify image or SHA-256 hash against MediaRegistry contract (stdlib only)
 python3 verify.py /path/to/image.jpg
-
-# Verify by raw SHA-256 hex digest
-python3 verify.py e3b0c44298fc1c149afbf4c8996fb924...
+python3 verify.py <64-char-sha256-hex>
 ```
+
+---
+
+## 🔗 Deploying Your Own Contract (Public Blockchain Proof)
+
+Writing real public records on Polygon Amoy is **free in real money** (uses test POL from `https://faucet.polygon.technology/`):
+
+1. Add a funded Amoy testnet deployer wallet's `PRIVATE_KEY` and a reliable `POLYGON_AMOY_RPC` (e.g., `https://polygon-amoy.drpc.org`) to `.env.local`.
+2. Deploy `contracts/MediaRegistry.sol`:
+   ```bash
+   npx hardhat run contracts/scripts/deploy.js --network polygonAmoy
+   ```
+3. Paste the deployed address into `NEXT_PUBLIC_CONTRACT_ADDRESS` in `.env.local` (and `CONTRACT_ADDRESS` in `verify.py` if using CLI verification), rebuild (`npm run build`), and restart the app.
+4. Connect MetaMask (switched to **Polygon Amoy**, chain ID `80002`) via the **Connect Wallet** button on `/` to sign `registerMedia` transactions.
+
+---
+
+## 🌐 Verifying Shared CIDs & Content Credentials Externally
+
+Once a file is pinned to IPFS, anyone you share the **CID** (via **Copy CID**) with can inspect it publicly:
+
+- **Direct File Retrieval:** `https://gateway.pinata.cloud/ipfs/<CID>` or `https://ipfs.io/ipfs/<CID>`
+- **IPFS Network Availability Check:** `https://check.ipfs.network/`
+- **CID Cryptographic Inspector:** `https://cid.ipfs.tech/#<CID>`
+- **IPLD Merkle-DAG Explorer:** `https://explore.ipld.io/#/explore/<CID>`
+- **C2PA / Generative AI Content Credentials Check:** `https://verify.contentauthenticity.org/`
 
 ---
 
@@ -172,8 +205,8 @@ python3 verify.py e3b0c44298fc1c149afbf4c8996fb924...
 │   │   │   └── blockchain/page.tsx   # On-chain & demo ledger verification UI
 │   │   ├── layout.tsx                # Root shell, navigation & Web3 providers
 │   │   └── page.tsx                  # Capture workflow home page
-│   ├── components/                   # CameraCapture, FileDropZone, ForensicCharts, MirageAnalysisSection, etc.
-│   └── utils/                        # hashHelper.ts, web3Config.ts, forensicTypes.ts, mirageTypes.ts, ABI
+│   ├── components/                   # CameraCapture, FileDropZone, ForensicAnalysisSection, etc.
+│   └── utils/                        # hashHelper.ts, web3Config.ts, forensicTypes.ts, ABI
 ├── verify.py                         # Zero-dependency CLI verification script
 ├── Veriproof_Project_Report.pdf      # Formatted technical project report (PDF)
 ├── Veriproof_Project_Report.docx     # Editable technical project report (DOCX)
@@ -187,11 +220,11 @@ python3 verify.py e3b0c44298fc1c149afbf4c8996fb924...
 
 | Area | Mechanism |
 |---|---|
-| **Bit-Exact Forgery** | Any pixel change produces a different client-side SHA-256 digest and fails on-chain match |
-| **Browser Hashing** | Media digests are generated locally in the browser before transmission |
-| **Validator Timestamps** | Anchored record timestamps are recorded on-chain by Polygon validators (`block.timestamp`) |
-| **Secret Isolation** | `PINATA_JWT` is read exclusively inside `/api/pinata` on the server; `.env.local` is gitignored |
-| **Offline Forensics** | Images inspected under `/verify/ai-detection` run locally with `scripts/` and `./model_mirage` rather than third-party AI APIs |
+| **Bit-Exact Forgery** | Any pixel change produces a different client-side SHA-256 digest and fails matching |
+| **Browser Hashing** | Media digests are generated locally in browser memory before transmission |
+| **Validator Timestamps** | Anchored on-chain timestamps are set by Polygon validators (`block.timestamp`) |
+| **Secret Isolation** | `PINATA_JWT` is read exclusively server-side in `/api/pinata`; `.env.local` is gitignored |
+| **Offline Forensics** | Images inspected under `/verify/ai-detection` run locally with `scripts/` and `./model_mirage` rather than external AI APIs |
 
 ---
 

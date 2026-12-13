@@ -20,7 +20,14 @@ import {
   getOpenStreetMapUrl,
   ImageMetadata,
 } from '@/utils/hashHelper';
-import { localLedger, mediaRegistryContractConfig } from '@/utils/web3Config';
+import {
+  localLedger,
+  mediaRegistryContractConfig,
+  LEDGER_UPDATED_EVENT,
+  OnChainRecord,
+  getIpfsGatewayUrl,
+  getIpfsIoUrl,
+} from '@/utils/web3Config';
 import { analyzeImageWithMirage, MirageAnalysis } from '@/utils/mirageTypes';
 import MirageAnalysisSection from '@/components/MirageAnalysisSection';
 
@@ -47,8 +54,26 @@ export default function CameraCapture() {
   const [mirageAnalysis, setMirageAnalysis] = useState<MirageAnalysis | null>(null);
   const [isAnalyzingMirage, setIsAnalyzingMirage] = useState<boolean>(false);
   const [mirageError, setMirageError] = useState<string | null>(null);
+  const [recentUploads, setRecentUploads] = useState<Array<{ hash: string; record: OnChainRecord }>>([]);
 
   const { writeContractAsync } = useWriteContract();
+
+  useEffect(() => {
+    const syncUploads = () => {
+      const entries = Object.entries(localLedger.getAllRecords())
+        .map(([hash, record]) => ({ hash, record }))
+        .sort((a, b) => (b.record.timestamp || 0) - (a.record.timestamp || 0));
+      setRecentUploads(entries);
+    };
+
+    syncUploads();
+    window.addEventListener(LEDGER_UPDATED_EVENT, syncUploads);
+    window.addEventListener('storage', syncUploads);
+    return () => {
+      window.removeEventListener(LEDGER_UPDATED_EVENT, syncUploads);
+      window.removeEventListener('storage', syncUploads);
+    };
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -181,6 +206,7 @@ export default function CameraCapture() {
         exists: true,
         txHash: generatedTxHash,
         fileName: meta.fileName,
+        isLiveIpfs: Boolean(pinataData.isLive),
       });
 
       setIsAnchored(true);
@@ -411,28 +437,86 @@ export default function CameraCapture() {
                 </div>
               </div>
 
-              {/* IPFS CID */}
-              <div className="p-5 space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-[13px] text-[var(--label-2)]">IPFS content identifier</span>
+              {/* Uploaded Media URL & IPFS CID */}
+              <div className="p-5 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[13px] text-[var(--label-2)]">Uploaded media link (IPFS)</span>
                   {isLiveIpfs ? (
-                    <a
-                      href={`https://ipfs.io/ipfs/${ipfsCID}`}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1 text-xs font-medium text-[var(--accent-text)] hover:underline"
-                    >
-                      <span>ipfs.io</span>
-                      <ExternalLink className="w-3.5 h-3.5 stroke-[1.5]" />
-                    </a>
+                    <div className="flex items-center gap-3">
+                      <button
+                        type="button"
+                        onClick={() => copyToClipboard(getIpfsGatewayUrl(ipfsCID), 'ipfs-url')}
+                        className="inline-flex items-center gap-1 text-xs font-medium text-[var(--accent-text)] hover:opacity-80 transition-opacity duration-150 cursor-pointer min-h-[28px] px-1.5 rounded-[6px]"
+                      >
+                        {copiedKey === 'ipfs-url' ? (
+                          <>
+                            <Check className="w-3.5 h-3.5 text-[var(--green-text)] stroke-[1.5]" />
+                            <span className="text-[var(--green-text)]">Copied URL</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-3.5 h-3.5 stroke-[1.5]" />
+                            <span>Copy Link</span>
+                          </>
+                        )}
+                      </button>
+                      <a
+                        href={getIpfsGatewayUrl(ipfsCID)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-xs font-medium text-[var(--accent-text)] hover:underline"
+                      >
+                        <span>Pinata</span>
+                        <ExternalLink className="w-3.5 h-3.5 stroke-[1.5]" />
+                      </a>
+                      <a
+                        href={getIpfsIoUrl(ipfsCID)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-xs font-medium text-[var(--accent-text)] hover:underline"
+                      >
+                        <span>ipfs.io</span>
+                        <ExternalLink className="w-3.5 h-3.5 stroke-[1.5]" />
+                      </a>
+                    </div>
                   ) : (
                     <span className="text-xs font-mono text-[var(--label-2)]">
-                      Simulated CID
+                      Simulated CID (offline demo)
                     </span>
                   )}
                 </div>
-                <div className="text-[13px] font-mono text-[var(--label)] break-all select-all tabular-nums leading-relaxed">
-                  {ipfsCID}
+                {isLiveIpfs ? (
+                  <a
+                    href={getIpfsGatewayUrl(ipfsCID)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="block text-[13px] font-mono text-[var(--accent-text)] hover:underline break-all leading-relaxed"
+                  >
+                    {getIpfsGatewayUrl(ipfsCID)}
+                  </a>
+                ) : null}
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-xs font-mono text-[var(--label-2)] break-all select-all tabular-nums">
+                    CID: {ipfsCID}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => copyToClipboard(ipfsCID, 'cid')}
+                    className="inline-flex items-center gap-1 text-xs font-medium text-[var(--accent-text)] hover:opacity-80 transition-opacity duration-150 cursor-pointer shrink-0 min-h-[28px] px-1.5 rounded-[6px]"
+                    aria-label="Copy IPFS CID"
+                  >
+                    {copiedKey === 'cid' ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-[var(--green-text)] stroke-[1.5]" />
+                        <span className="text-[var(--green-text)]">Copied CID</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5 stroke-[1.5]" />
+                        <span>Copy CID</span>
+                      </>
+                    )}
+                  </button>
                 </div>
               </div>
 
@@ -539,6 +623,119 @@ export default function CameraCapture() {
                 error={mirageError}
               />
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Persistent Uploaded Media Links */}
+      {recentUploads.length > 0 && (
+        <div className="apple-card overflow-hidden">
+          <div className="px-5 py-3.5 bg-[var(--bg-2)] border-b border-[var(--separator-subtle)] flex items-center justify-between gap-4">
+            <h2 className="text-[14px] font-semibold text-[var(--label)]">
+              Uploaded Media Links
+            </h2>
+            <span className="text-xs font-mono text-[var(--label-2)] tabular-nums">
+              {recentUploads.length} {recentUploads.length === 1 ? 'file' : 'files'}
+            </span>
+          </div>
+          <div className="divide-y divide-[var(--separator-subtle)]">
+            {recentUploads.map(({ hash, record }) => {
+              const gatewayUrl = getIpfsGatewayUrl(record.ipfsCID);
+              const ipfsIoUrl = getIpfsIoUrl(record.ipfsCID);
+              const isRealTxHash = Boolean(record.txHash && record.txHash.startsWith('0x'));
+
+              return (
+                <div
+                  key={hash}
+                  className="px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                >
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-[13px] font-medium text-[var(--label)] truncate max-w-[260px]">
+                        {record.fileName || 'Captured media'}
+                      </span>
+                      <span className="text-[11px] font-mono text-[var(--label-2)] tabular-nums">
+                        {formatLocalTimestamp(record.timestamp)}
+                      </span>
+                    </div>
+                    <a
+                      href={gatewayUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="block text-xs font-mono text-[var(--accent-text)] hover:underline truncate"
+                    >
+                      {gatewayUrl}
+                    </a>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-3 shrink-0 text-xs font-medium">
+                    <button
+                      type="button"
+                      onClick={() => copyToClipboard(record.ipfsCID, `list-cid-${hash}`)}
+                      className="inline-flex items-center gap-1 text-[var(--label-2)] hover:text-[var(--label)] cursor-pointer"
+                    >
+                      {copiedKey === `list-cid-${hash}` ? (
+                        <>
+                          <Check className="w-3.5 h-3.5 text-[var(--green-text)] stroke-[1.5]" />
+                          <span className="text-[var(--green-text)]">Copied CID</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3.5 h-3.5 stroke-[1.5]" />
+                          <span>Copy CID</span>
+                        </>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => copyToClipboard(gatewayUrl, `list-${hash}`)}
+                      className="inline-flex items-center gap-1 text-[var(--label-2)] hover:text-[var(--label)] cursor-pointer"
+                    >
+                      {copiedKey === `list-${hash}` ? (
+                        <>
+                          <Check className="w-3.5 h-3.5 text-[var(--green-text)] stroke-[1.5]" />
+                          <span className="text-[var(--green-text)]">Copied</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3.5 h-3.5 stroke-[1.5]" />
+                          <span>Copy URL</span>
+                        </>
+                      )}
+                    </button>
+                    <a
+                      href={gatewayUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-[var(--accent-text)] hover:underline"
+                    >
+                      <span>Open Media</span>
+                      <ExternalLink className="w-3.5 h-3.5 stroke-[1.5]" />
+                    </a>
+                    <a
+                      href={ipfsIoUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-[var(--accent-text)] hover:underline"
+                    >
+                      <span>ipfs.io</span>
+                      <ExternalLink className="w-3.5 h-3.5 stroke-[1.5]" />
+                    </a>
+                    {isRealTxHash && record.txHash && (
+                      <a
+                        href={`https://amoy.polygonscan.com/tx/${record.txHash}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-[var(--accent-text)] hover:underline"
+                      >
+                        <span>Tx</span>
+                        <ExternalLink className="w-3.5 h-3.5 stroke-[1.5]" />
+                      </a>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </div>
       )}

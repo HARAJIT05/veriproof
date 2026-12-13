@@ -30,6 +30,16 @@ export interface OnChainRecord {
   exists: boolean;
   txHash?: string;
   fileName?: string;
+  isLiveIpfs?: boolean;
+}
+
+export function getIpfsGatewayUrl(cid: string): string {
+  const gateway = process.env.NEXT_PUBLIC_GATEWAY_URL || 'gateway.pinata.cloud';
+  return `https://${gateway}/ipfs/${cid}`;
+}
+
+export function getIpfsIoUrl(cid: string): string {
+  return `https://ipfs.io/ipfs/${cid}`;
 }
 
 // Local mock provenance ledger for offline/instant demo validation

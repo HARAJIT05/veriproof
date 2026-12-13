@@ -13,9 +13,13 @@ import os
 import re
 import struct
 import sys
+import zlib
 from datetime import datetime
 import numpy as np
-from PIL import Image, ImageChops, ImageEnhance
+from PIL import Image, ImageChops, ImageEnhance, ImageFile
+
+# Allow slightly truncated JPEGs (e.g. interrupted downloads/EXIF re-saves) to decode instead of raising OSError.
+ImageFile.LOAD_TRUNCATED_IMAGES = True
 import io
 import base64
 import hashlib
@@ -44,6 +48,10 @@ AI_SIGNATURE_PATTERNS = [
     ("Leonardo AI", re.compile(r"\bleonardo\.ai\b", re.IGNORECASE)),
     ("Flux", re.compile(r"\bflux\.?1\b|\bblack forest labs\b", re.IGNORECASE)),
     ("Google Imagen", re.compile(r"\bimagen\b|\bmade with google ai\b", re.IGNORECASE)),
+    ("Google SynthID", re.compile(r"\bsynthid\b", re.IGNORECASE)),
+    ("OpenAI / ChatGPT", re.compile(r"\b(?:chatgpt|gpt-image(?:-\d+(?:\.\d+)?)?|openai\s+media\s+service|openai\s+opco)\b", re.IGNORECASE)),
+    ("Grok / xAI", re.compile(r"\bgrok\b|\bxai\b", re.IGNORECASE)),
+    ("Recraft", re.compile(r"\brecraft\b", re.IGNORECASE)),
     ("Bing Image Creator", re.compile(r"\bbing image creator\b", re.IGNORECASE)),
     ("C2PA Algorithmic Media", re.compile(r"trainedalgorithmicmedia|compositewithtrainedalgorithmicmedia", re.IGNORECASE)),
 ]
@@ -85,7 +93,8 @@ def numpy_to_python(obj):
 
 def load_image_optimized(image_path: str, max_dim: int = 512) -> tuple:
     """Load image and downsample if needed for faster processing."""
-    img = Image.open(image_path).convert('RGB')
+    with Image.open(image_path) as opened:
+        img = opened.convert('RGB')
     w, h = img.size
     
     if max(w, h) > max_dim:
@@ -98,7 +107,8 @@ def load_image_optimized(image_path: str, max_dim: int = 512) -> tuple:
 
 def compute_phash(image_path: str, hash_size: int = 8) -> dict:
     """Perceptual Hash (pHash) - DCT-based, robust to minor changes."""
-    img = Image.open(image_path).convert('L')
+    with Image.open(image_path) as opened:
+        img = opened.convert('L')
     img = img.resize((hash_size * 4, hash_size * 4), Image.Resampling.LANCZOS)
     pixels = np.array(img, dtype=np.float32)
     
@@ -122,7 +132,8 @@ def compute_phash(image_path: str, hash_size: int = 8) -> dict:
 
 def compute_dhash(image_path: str, hash_size: int = 8) -> dict:
     """Difference Hash (dHash) - gradient-based, faster than pHash."""
-    img = Image.open(image_path).convert('L')
+    with Image.open(image_path) as opened:
+        img = opened.convert('L')
     img = img.resize((hash_size + 1, hash_size), Image.Resampling.LANCZOS)
     pixels = np.array(img, dtype=np.float32)
     
@@ -452,32 +463,31 @@ def analyze_noise(image: Image.Image) -> dict:
 def analyze_jpeg_artifacts(image_path: str) -> dict:
     """JPEG artifact analysis - detects double compression, quantization tables."""
     try:
-        img = Image.open(image_path)
-        
-        # Check if actually JPEG
-        if img.format != 'JPEG':
-            return {
-                "is_jpeg": False,
-                "double_compression_score": 0.0,
-                "quantization_tables": [],
-                "benford_deviation": 0.0,
-            }
-        
-        # Get quantization tables
-        qtables = img.quantization
-        if not qtables:
-            qtables = {}
-        
-        qtable_list = []
-        for key, table in qtables.items():
-            qtable_list.append({
-                "component": key,
-                "table": table.tolist() if hasattr(table, 'tolist') else table
-            })
-        
-        # Benford's law on centered JPEG 8x8 DCT coefficients
-        img_gray = img.convert('L')
-        arr = np.array(img_gray, dtype=np.float32) - 128.0
+        with Image.open(image_path) as img:
+            # Check if actually JPEG
+            if img.format != 'JPEG':
+                return {
+                    "is_jpeg": False,
+                    "double_compression_score": 0.0,
+                    "quantization_tables": [],
+                    "benford_deviation": 0.0,
+                }
+            
+            # Get quantization tables
+            qtables = img.quantization
+            if not qtables:
+                qtables = {}
+            
+            qtable_list = []
+            for key, table in qtables.items():
+                qtable_list.append({
+                    "component": key,
+                    "table": table.tolist() if hasattr(table, 'tolist') else table
+                })
+            
+            # Benford's law on centered JPEG 8x8 DCT coefficients
+            img_gray = img.convert('L')
+            arr = np.array(img_gray, dtype=np.float32) - 128.0
         h, w = arr.shape
         
         # Use 8x8 blocks for DCT
@@ -623,14 +633,23 @@ def _to_float(val):
         return None
 
 
-def _extract_jpeg_marker_texts(image_path: str) -> list:
-    """Read text payloads strictly from JPEG APPn/COM metadata markers before SOS."""
+def _extract_printable_strings(data: bytes, min_len: int = 4) -> str:
+    """Extract readable ASCII runs from binary metadata containers (e.g., C2PA JUMBF/CBOR)."""
+    if not data:
+        return ""
+    runs = re.findall(rb"[\x20-\x7e]{" + str(min_len).encode("ascii") + rb",}", data)
+    return "\n".join(r.decode("ascii", errors="ignore") for r in runs)
+
+
+def _extract_jpeg_marker_texts(image_path: str) -> tuple[list, bool]:
+    """Read text and JUMBF/C2PA payloads strictly from JPEG APPn/COM metadata markers before SOS."""
     texts = []
+    has_c2pa = False
     try:
         with open(image_path, "rb") as f:
-            data = f.read(1024 * 1024)
+            data = f.read(2 * 1024 * 1024)
         if not data.startswith(b"\xff\xd8"):
-            return texts
+            return texts, has_c2pa
         pos = 2
         length = len(data)
         while pos + 4 <= length:
@@ -652,14 +671,133 @@ def _extract_jpeg_marker_texts(image_path: str) -> list:
             if seg_len < 2 or pos + seg_len > length:
                 break
             payload = data[pos + 2:pos + seg_len]
-            if (0xE0 <= marker <= 0xEF) or marker == 0xFE:
+            if marker == 0xEB:  # APP11 JUMBF / C2PA
+                if b"c2pa" in payload.lower() or b"jumb" in payload.lower():
+                    has_c2pa = True
+                printable = _extract_printable_strings(payload)
+                if printable:
+                    texts.append(printable)
+            elif (0xE0 <= marker <= 0xEF) or marker == 0xFE:
                 decoded = payload.decode("utf-8", errors="ignore").replace("\x00", " ")
                 if decoded.strip():
                     texts.append(decoded)
             pos += seg_len
     except Exception:
         pass
-    return texts
+    return texts, has_c2pa
+
+
+def _extract_png_metadata_texts(image_path: str) -> tuple[list, list, bool]:
+    """Parse raw PNG chunks including caBX (C2PA Content Credentials), tEXt, iTXt, and zTXt."""
+    texts = []
+    extra_ai_tags = []
+    has_c2pa = False
+    max_chunk_read = 10 * 1024 * 1024
+    try:
+        with open(image_path, "rb") as f:
+            if f.read(8) != b"\x89PNG\r\n\x1a\n":
+                return texts, extra_ai_tags, has_c2pa
+            while True:
+                hdr = f.read(8)
+                if len(hdr) < 8:
+                    break
+                length, ctype = struct.unpack(">I4s", hdr)
+                if ctype == b"IEND":
+                    break
+                if ctype == b"IDAT" or length > max_chunk_read:
+                    f.seek(length + 4, os.SEEK_CUR)
+                    continue
+                data = f.read(length)
+                f.read(4)  # CRC
+                if len(data) < length:
+                    break
+
+                if ctype == b"caBX":
+                    has_c2pa = True
+                    printable = _extract_printable_strings(data)
+                    if printable:
+                        texts.append(printable)
+                elif ctype == b"tEXt":
+                    if b"\x00" in data:
+                        kw_b, val_b = data.split(b"\x00", 1)
+                        kw = kw_b.decode("latin-1", errors="ignore").strip()
+                        val = val_b.decode("latin-1", errors="ignore").strip()
+                        if val:
+                            texts.append(f"{kw}: {val}")
+                elif ctype == b"zTXt":
+                    if b"\x00" in data:
+                        kw_b, rest = data.split(b"\x00", 1)
+                        if len(rest) >= 2 and rest[0] == 0:
+                            try:
+                                val = zlib.decompress(rest[1:]).decode("utf-8", errors="ignore").strip()
+                                kw = kw_b.decode("latin-1", errors="ignore").strip()
+                                if val:
+                                    texts.append(f"{kw}: {val}")
+                            except Exception:
+                                pass
+                elif ctype == b"iTXt":
+                    parts = data.split(b"\x00", 5)
+                    if len(parts) >= 6:
+                        kw = parts[0].decode("utf-8", errors="ignore").strip()
+                        comp_flag = parts[1][:1] == b"\x01"
+                        raw_val = parts[5]
+                        if comp_flag:
+                            try:
+                                raw_val = zlib.decompress(raw_val)
+                            except Exception:
+                                raw_val = b""
+                        val = raw_val.decode("utf-8", errors="ignore").strip()
+                        if val:
+                            texts.append(f"{kw}: {val}")
+                            if kw.lower() in ("parameters", "prompt", "workflow") and any(
+                                k in val.lower() for k in ("steps:", "sampler", "ckpt_name", "ksampler", "cfg")
+                            ):
+                                if "Stable Diffusion / ComfyUI Parameters" not in extra_ai_tags:
+                                    extra_ai_tags.append("Stable Diffusion / ComfyUI Parameters")
+                elif ctype == b"eXIf":
+                    printable = _extract_printable_strings(data)
+                    if printable:
+                        texts.append(printable)
+    except Exception:
+        pass
+    return texts, extra_ai_tags, has_c2pa
+
+
+def _extract_webp_metadata_texts(image_path: str) -> tuple[list, bool]:
+    """Read XMP, EXIF, and C2PA/JUMBF chunks from WebP RIFF containers."""
+    texts = []
+    has_c2pa = False
+    max_chunk_read = 10 * 1024 * 1024
+    try:
+        with open(image_path, "rb") as f:
+            hdr = f.read(12)
+            if len(hdr) < 12 or hdr[:4] != b"RIFF" or hdr[8:12] != b"WEBP":
+                return texts, has_c2pa
+            while True:
+                chdr = f.read(8)
+                if len(chdr) < 8:
+                    break
+                ctype = chdr[:4]
+                length = struct.unpack("<I", chdr[4:8])[0]
+                pad = length & 1
+                if ctype in (b"VP8 ", b"VP8L", b"ALPH", b"ANIM", b"ANMF") or length > max_chunk_read:
+                    f.seek(length + pad, os.SEEK_CUR)
+                    continue
+                data = f.read(length)
+                if pad:
+                    f.seek(1, os.SEEK_CUR)
+                if ctype in (b"C2PA", b"JUMB"):
+                    has_c2pa = True
+                    printable = _extract_printable_strings(data)
+                    if printable:
+                        texts.append(printable)
+                elif ctype in (b"XMP ", b"EXIF"):
+                    printable = _extract_printable_strings(data)
+                    if printable:
+                        texts.append(printable)
+    except Exception:
+        pass
+    return texts, has_c2pa
 
 
 def analyze_metadata_and_consistency(image_path: str, image: Image.Image, original_size: tuple) -> dict:
@@ -670,6 +808,7 @@ def analyze_metadata_and_consistency(image_path: str, image: Image.Image, origin
     metadata_blobs = []
 
     has_exif = False
+    has_c2pa = False
     camera_make = ""
     camera_model = ""
     software = ""
@@ -736,11 +875,29 @@ def analyze_metadata_and_consistency(image_path: str, image: Image.Image, origin
                                 ai_tags_detected.append("Stable Diffusion / ComfyUI Parameters")
 
             if raw_img.format == "JPEG":
-                metadata_blobs.extend(_extract_jpeg_marker_texts(image_path))
+                jpeg_texts, jpeg_c2pa = _extract_jpeg_marker_texts(image_path)
+                metadata_blobs.extend(jpeg_texts)
+                has_c2pa = has_c2pa or jpeg_c2pa
+            elif raw_img.format == "PNG":
+                png_texts, png_ai_tags, png_c2pa = _extract_png_metadata_texts(image_path)
+                metadata_blobs.extend(png_texts)
+                has_c2pa = has_c2pa or png_c2pa
+                for tag in png_ai_tags:
+                    if tag not in ai_tags_detected:
+                        ai_tags_detected.append(tag)
+            elif raw_img.format == "WEBP":
+                webp_texts, webp_c2pa = _extract_webp_metadata_texts(image_path)
+                metadata_blobs.extend(webp_texts)
+                has_c2pa = has_c2pa or webp_c2pa
     except Exception:
         pass
 
     combined_meta = "\n".join(metadata_blobs)
+    c2pa_verified_capture = bool(
+        has_c2pa
+        and "digitalcapture" in combined_meta.lower()
+        and "trainedalgorithmicmedia" not in combined_meta.lower()
+    )
     for label_name, pattern in AI_SIGNATURE_PATTERNS:
         if pattern.search(combined_meta) and label_name not in ai_tags_detected:
             ai_tags_detected.append(label_name)
@@ -772,10 +929,17 @@ def analyze_metadata_and_consistency(image_path: str, image: Image.Image, origin
     metadata_signal = 0.0
     if ai_tags_detected:
         metadata_signal = 0.95
+        source_note = " (including C2PA Content Credentials)" if has_c2pa else ""
         checks.append({
             "name": "AI Generator Signature",
             "status": "fail",
-            "detail": f"Detected AI metadata signature(s): {', '.join(ai_tags_detected)}",
+            "detail": f"Detected AI metadata signature(s){source_note}: {', '.join(ai_tags_detected)}",
+        })
+    elif c2pa_verified_capture:
+        checks.append({
+            "name": "AI Generator Signature",
+            "status": "pass",
+            "detail": "C2PA Content Credentials indicate digital camera capture with no AI generator tags",
         })
     elif editing_software_detected:
         checks.append({
@@ -911,9 +1075,14 @@ def analyze_metadata_and_consistency(image_path: str, image: Image.Image, origin
             mirage_scene.get("time_of_day", ""),
             mirage_scene.get("weather", ""),
         ]).lower()
+        setting_text = mirage_scene.get("setting", "").lower()
 
         is_visual_dark = any(w in lighting_text for w in ("night", "dark", "dim"))
-        is_visual_bright = any(w in lighting_text for w in ("day", "daylight", "sunny", "bright"))
+        is_indoor = any(w in f"{setting_text} {lighting_text}" for w in ("indoor", "room", "office", "kitchen", "bedroom", "studio", "screen", "display", "interior"))
+        is_outdoor_daylight = (
+            any(w in lighting_text for w in ("daylight", "sunny", "sunlight", "midday", "afternoon"))
+            or mirage_scene.get("time_of_day", "").strip().lower() in ("day", "daytime")
+        ) and not is_indoor and not is_visual_dark
 
         if ev_100 is not None:
             if is_visual_dark and mean_lum < 0.38 and ev_100 >= 12.0:
@@ -923,12 +1092,12 @@ def analyze_metadata_and_consistency(image_path: str, image: Image.Image, origin
                     "status": "fail",
                     "detail": f"Scene appears dark/night ({mirage_scene.get('lighting') or mirage_scene.get('time_of_day')}), contradicting bright-daylight EXIF (EV₁₀₀ {ev_100})",
                 })
-            elif is_visual_bright and mean_lum > 0.45 and ev_100 <= 4.0:
+            elif is_outdoor_daylight and mean_lum > 0.55 and ev_100 <= 1.0:
                 mirage_signal = max(mirage_signal, 0.55)
                 checks.append({
                     "name": "Lighting vs EXIF Exposure",
                     "status": "fail",
-                    "detail": f"Scene appears bright/daylight ({mirage_scene.get('time_of_day') or mirage_scene.get('lighting')}), contradicting very low-light EXIF (EV₁₀₀ {ev_100})",
+                    "detail": f"Scene appears bright outdoor daylight ({mirage_scene.get('time_of_day') or mirage_scene.get('lighting')}), contradicting extreme low-light EXIF (EV₁₀₀ {ev_100})",
                 })
             else:
                 checks.append({
@@ -996,6 +1165,9 @@ def analyze_metadata_and_consistency(image_path: str, image: Image.Image, origin
 
     return {
         "has_exif": has_exif,
+        "has_camera_exif": has_camera_exif,
+        "has_c2pa": has_c2pa,
+        "c2pa_verified_capture": c2pa_verified_capture,
         "camera_make": camera_make or None,
         "camera_model": camera_model or None,
         "software": software or None,
@@ -1084,12 +1256,16 @@ def compute_overall_score(
     }
 
     weighted_sum = sum(weights[k] * scores[k] for k in weights)
-    strongest_primary = max(freq_peaks_score, ela_score, noise_anomalies, mirage_consistency_score)
+    strongest_signal = max(freq_peaks_score, ela_score, noise_anomalies)
+    strongest_primary = max(strongest_signal, mirage_consistency_score)
 
     if meta_info.get('ai_tags_detected'):
         # Explicit AI generator tag in metadata is decisive
         ai_probability = max(0.88, 0.50 * weighted_sum + 0.50)
-    elif mirage_consistency_score >= 0.55 and (meta_info.get('metadata_signal', 0.0) >= 0.45 or strongest_primary >= 0.5):
+    elif mirage_consistency_score >= 0.65 or (
+        mirage_consistency_score >= 0.55
+        and (meta_info.get('metadata_signal', 0.0) >= 0.45 or strongest_signal >= 0.50)
+    ):
         ai_probability = max(weighted_sum, 0.65)
     elif strongest_primary > 0.7:
         ai_probability = 0.80 * weighted_sum + 0.20 * strongest_primary
@@ -1098,20 +1274,29 @@ def compute_overall_score(
 
     ai_probability = float(np.clip(ai_probability, 0.0, 1.0))
 
+    # Provenance presence (hardware camera EXIF or C2PA digitalCapture)
+    has_provenance = bool(meta_info.get('has_camera_exif') or meta_info.get('c2pa_verified_capture'))
+
     # Verdict
     if ai_probability > 0.6:
         verdict = "Likely AI-generated"
     elif ai_probability > 0.3:
         verdict = "Possibly AI-generated"
-    else:
+    elif has_provenance:
         verdict = "Likely Natural"
+    else:
+        verdict = "Inconclusive (No Camera EXIF)"
 
     # Confidence reflects signal consensus toward the verdict
     if meta_info.get('ai_tags_detected'):
         confidence = 0.95
     elif ai_probability <= 0.3:
         agreement = sum(1 for v in scores.values() if v < 0.3) / len(scores)
-        confidence = float(np.clip(0.5 + 0.45 * agreement - ai_probability * 0.4, 0.35, 0.95))
+        if has_provenance:
+            confidence = float(np.clip(0.5 + 0.45 * agreement - ai_probability * 0.4, 0.35, 0.95))
+        else:
+            # Without camera EXIF or C2PA capture provenance, low signal scores cannot confirm natural capture
+            confidence = float(np.clip(0.25 + 0.20 * agreement - ai_probability * 0.3, 0.20, 0.45))
     elif ai_probability > 0.6:
         agreement = sum(1 for v in scores.values() if v > 0.45) / len(scores)
         confidence = float(np.clip(0.5 + 0.45 * agreement, 0.45, 0.95))

@@ -9,7 +9,9 @@ import platform
 import sys
 import threading
 from functools import wraps
-from PIL import Image, ImageOps
+from PIL import Image, ImageFile, ImageOps
+
+ImageFile.LOAD_TRUNCATED_IMAGES = True
 
 _lock = threading.RLock()
 _lib_handle = None

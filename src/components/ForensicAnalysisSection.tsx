@@ -49,6 +49,80 @@ const CHECK_STATUS_LABEL: Record<string, string> = {
   info: 'Info',
 };
 
+interface ComparisonRow {
+  metric: string;
+  authentic: string;
+  current: string;
+  difference: string;
+  status: 'match' | 'warn' | 'fail';
+}
+
+function formatSignedDelta(delta: number, decimals: number, suffix = ''): string {
+  const safe = Number.isFinite(delta) ? delta : 0;
+  const rounded = Number(safe.toFixed(decimals));
+  const prefix = rounded > 0 ? '+' : '';
+  return `${prefix}${rounded.toFixed(decimals)}${suffix}`;
+}
+
+function BaselineComparisonTable({
+  rows,
+  title = 'Authentic Baseline vs. Current Image',
+}: {
+  rows: ComparisonRow[];
+  title?: string;
+}) {
+  return (
+    <div className="apple-inset-cell overflow-hidden">
+      <div className="px-3.5 py-2 border-b border-[var(--separator-subtle)] flex items-center justify-between gap-2">
+        <span className="text-[11px] font-medium uppercase tracking-wider text-[var(--label-2)]">
+          {title}
+        </span>
+        <span className="text-[11px] font-mono text-[var(--label-3)]">
+          Δ = Current − Authentic
+        </span>
+      </div>
+      <div className="overflow-x-auto">
+        <table className="w-full text-left border-collapse text-xs">
+          <thead>
+            <tr className="border-b border-[var(--separator-subtle)] text-[11px] text-[var(--label-2)]">
+              <th className="py-2 pl-3.5 pr-2 font-medium">Metric</th>
+              <th className="py-2 px-2 font-medium">Authentic Image</th>
+              <th className="py-2 px-2 font-medium">Current Image</th>
+              <th className="py-2 pl-2 pr-3.5 font-medium text-right">Difference</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-[var(--separator-subtle)] font-mono tabular-nums">
+            {rows.map((row) => (
+              <tr key={row.metric}>
+                <td className="py-2 pl-3.5 pr-2 font-sans font-medium text-[var(--label)]">
+                  {row.metric}
+                </td>
+                <td className="py-2 px-2 text-[var(--label-2)] whitespace-nowrap">
+                  {row.authentic}
+                </td>
+                <td className="py-2 px-2 text-[var(--label)] whitespace-nowrap">
+                  {row.current}
+                </td>
+                <td
+                  className={`py-2 pl-2 pr-3.5 text-right whitespace-nowrap font-medium ${
+                    row.status === 'fail'
+                      ? 'text-[var(--red-text)]'
+                      : row.status === 'warn'
+                      ? 'text-[var(--orange-text)]'
+                      : 'text-[var(--green-text)]'
+                  }`}
+                >
+                  {row.difference}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
 export default function ForensicAnalysisSection({
   analysis,
   isLoading,
@@ -111,10 +185,233 @@ export default function ForensicAnalysisSection({
   const aiProb = overall.ai_probability;
   const isHighRisk = aiProb > 0.6;
   const isMediumRisk = aiProb > 0.3;
+  const isInconclusive =
+    !isHighRisk &&
+    !isMediumRisk &&
+    overall.verdict.toLowerCase().includes('inconclusive');
+  const isAmberStatus = isMediumRisk || isInconclusive;
 
   const benfordObserved = jpeg.benford_observed ?? jpeg.digit_distribution ?? [];
   const benfordExpected = jpeg.benford_expected ?? [];
   const doubleCompScore = jpeg.double_compression_score ?? jpeg.double_compression_likelihood ?? 0;
+
+  // Per-section Authentic Reference vs Current Image comparison rows
+  const allScoreValues = overall.all_scores ? Object.values(overall.all_scores) : [];
+  const naturalAgreementPct =
+    allScoreValues.length > 0
+      ? Math.round((allScoreValues.filter((v) => v < 0.3).length / allScoreValues.length) * 100)
+      : Math.round((1 - aiProb) * 100);
+  const hasHardwareProvenance = Boolean(
+    metadata_consistency?.has_camera_exif || metadata_consistency?.c2pa_verified_capture
+  );
+  const aiTagsList = metadata_consistency?.ai_tags_detected ?? [];
+
+  const overallComparisonRows: ComparisonRow[] = [
+    {
+      metric: 'AI Probability',
+      authentic: '0.0% (≤ 30%)',
+      current: `${(aiProb * 100).toFixed(1)}%`,
+      difference: formatSignedDelta(aiProb * 100, 1, ' pp'),
+      status: aiProb > 0.6 ? 'fail' : aiProb > 0.3 ? 'warn' : 'match',
+    },
+    {
+      metric: 'Signal Consensus (Natural)',
+      authentic: '100% (≥ 70%)',
+      current: `${naturalAgreementPct}%`,
+      difference: formatSignedDelta(naturalAgreementPct - 100, 0, ' pp'),
+      status: naturalAgreementPct >= 70 ? 'match' : naturalAgreementPct >= 50 ? 'warn' : 'fail',
+    },
+    {
+      metric: 'Capture Provenance',
+      authentic: 'Camera EXIF / C2PA',
+      current: aiTagsList.length > 0
+        ? 'AI Tag Embedded'
+        : hasHardwareProvenance
+        ? 'Camera EXIF'
+        : 'None',
+      difference: aiTagsList.length > 0
+        ? `+${aiTagsList.length} AI tag(s)`
+        : hasHardwareProvenance
+        ? 'Matched'
+        : 'No camera EXIF',
+      status: aiTagsList.length > 0 ? 'fail' : hasHardwareProvenance ? 'match' : 'warn',
+    },
+  ];
+
+  const metaFails = metadata_consistency
+    ? metadata_consistency.checks.filter((c) => c.status === 'fail').length
+    : 0;
+  const metaMismatchPct = metadata_consistency
+    ? Math.round(metadata_consistency.consistency_score * 100)
+    : 0;
+
+  const metadataComparisonRows: ComparisonRow[] = metadata_consistency
+    ? [
+        {
+          metric: 'AI Generator Tags',
+          authentic: '0 tags',
+          current: `${aiTagsList.length} tag(s)`,
+          difference: aiTagsList.length === 0 ? '0' : `+${aiTagsList.length} (${aiTagsList[0]})`,
+          status: aiTagsList.length > 0 ? 'fail' : 'match',
+        },
+        {
+          metric: 'EXIF–Visual Mismatch',
+          authentic: '0% (< 20%)',
+          current: `${metaMismatchPct}%`,
+          difference: formatSignedDelta(metaMismatchPct, 0, ' pp'),
+          status:
+            metadata_consistency.consistency_score >= 0.5
+              ? 'fail'
+              : metadata_consistency.consistency_score >= 0.2
+              ? 'warn'
+              : 'match',
+        },
+        {
+          metric: 'Failing Plausibility Checks',
+          authentic: '0 fails',
+          current: `${metaFails} fail(s)`,
+          difference: metaFails === 0 ? '0' : `+${metaFails}`,
+          status: metaFails > 0 ? 'fail' : 'match',
+        },
+      ]
+    : [];
+
+  const elaComparisonRows: ComparisonRow[] = [
+    {
+      metric: 'Suspicious Regions',
+      authentic: '0',
+      current: `${ela.suspicious_regions}`,
+      difference: ela.suspicious_regions === 0 ? '0' : `+${ela.suspicious_regions}`,
+      status: ela.suspicious_regions >= 2 ? 'fail' : ela.suspicious_regions === 1 ? 'warn' : 'match',
+    },
+    {
+      metric: 'Mean ELA Error',
+      authentic: '0.0150 (≤ 0.0300)',
+      current: ela.mean_error.toFixed(4),
+      difference: formatSignedDelta(ela.mean_error - 0.015, 4),
+      status: ela.mean_error > 0.045 ? 'fail' : ela.mean_error > 0.03 ? 'warn' : 'match',
+    },
+    {
+      metric: 'Max Error Spike',
+      authentic: '0.2000 (≤ 0.3500)',
+      current: ela.max_error.toFixed(4),
+      difference: formatSignedDelta(ela.max_error - 0.2, 4),
+      status: ela.max_error > 0.45 ? 'fail' : ela.max_error > 0.35 ? 'warn' : 'match',
+    },
+  ];
+
+  const num2dSpikes = frequency.num_2d_spikes ?? 0;
+  const freqComparisonRows: ComparisonRow[] = [
+    {
+      metric: 'Periodic Radial Peaks',
+      authentic: '0',
+      current: `${frequency.num_suspicious_peaks}`,
+      difference:
+        frequency.num_suspicious_peaks === 0 ? '0' : `+${frequency.num_suspicious_peaks}`,
+      status:
+        frequency.num_suspicious_peaks >= 2
+          ? 'fail'
+          : frequency.num_suspicious_peaks === 1
+          ? 'warn'
+          : 'match',
+    },
+    {
+      metric: '2D Off-Axis Spikes',
+      authentic: '0',
+      current: `${num2dSpikes}`,
+      difference: num2dSpikes === 0 ? '0' : `+${num2dSpikes}`,
+      status: num2dSpikes >= 3 ? 'fail' : num2dSpikes >= 1 ? 'warn' : 'match',
+    },
+    {
+      metric: 'HF / LF Energy Ratio',
+      authentic: '0.500 (≤ 0.700)',
+      current: frequency.hf_lf_ratio.toFixed(3),
+      difference: formatSignedDelta(frequency.hf_lf_ratio - 0.5, 3),
+      status:
+        frequency.hf_lf_ratio > 0.85
+          ? 'fail'
+          : frequency.hf_lf_ratio > 0.7
+          ? 'warn'
+          : 'match',
+    },
+  ];
+
+  const noiseConsPct = noise.noise_consistency_score * 100;
+  const noiseAnomCount = noise.anomalous_blocks?.length ?? 0;
+  const noiseComparisonRows: ComparisonRow[] = [
+    {
+      metric: 'Noise Consistency',
+      authentic: '85.0% (≥ 70%)',
+      current: `${noiseConsPct.toFixed(1)}%`,
+      difference: formatSignedDelta(noiseConsPct - 85, 1, ' pp'),
+      status: noiseConsPct < 45 ? 'fail' : noiseConsPct < 70 ? 'warn' : 'match',
+    },
+    {
+      metric: 'Anomalous Blocks',
+      authentic: '0 (≤ 3)',
+      current: `${noiseAnomCount}`,
+      difference: noiseAnomCount === 0 ? '0' : `+${noiseAnomCount}`,
+      status: noiseAnomCount > 5 ? 'fail' : noiseAnomCount > 3 ? 'warn' : 'match',
+    },
+    {
+      metric: 'Mean Noise MAD',
+      authentic: '0.00400',
+      current: noise.mean_noise_std.toFixed(5),
+      difference: formatSignedDelta(noise.mean_noise_std - 0.004, 5),
+      status: 'match',
+    },
+  ];
+
+  const jpegComparisonRows: ComparisonRow[] = [
+    {
+      metric: 'Benford DCT Deviation',
+      authentic: '0.3500 (≤ 0.4500)',
+      current: jpeg.benford_deviation.toFixed(4),
+      difference: formatSignedDelta(jpeg.benford_deviation - 0.35, 4),
+      status:
+        jpeg.benford_deviation > 0.65
+          ? 'fail'
+          : jpeg.benford_deviation > 0.45
+          ? 'warn'
+          : 'match',
+    },
+    {
+      metric: 'Double Compression',
+      authentic: '0.0% (≤ 30%)',
+      current: `${(doubleCompScore * 100).toFixed(1)}%`,
+      difference: formatSignedDelta(doubleCompScore * 100, 1, ' pp'),
+      status: doubleCompScore > 0.5 ? 'fail' : doubleCompScore > 0.3 ? 'warn' : 'match',
+    },
+  ];
+
+  const colorComparisonRows: ComparisonRow[] = [
+    {
+      metric: 'R–G Correlation',
+      authentic: '0.950 (≥ 0.700)',
+      current: color.channel_correlations.rg.toFixed(3),
+      difference: formatSignedDelta(color.channel_correlations.rg - 0.95, 3),
+      status: color.channel_correlations.rg < 0.55 ? 'warn' : 'match',
+    },
+    {
+      metric: 'R–B Correlation',
+      authentic: '0.900 (≥ 0.600)',
+      current: color.channel_correlations.rb.toFixed(3),
+      difference: formatSignedDelta(color.channel_correlations.rb - 0.9, 3),
+      status: color.channel_correlations.rb < 0.45 ? 'warn' : 'match',
+    },
+    {
+      metric: 'Saturation Std Dev',
+      authentic: '0.100 (≤ 0.280)',
+      current: color.saturation_std.toFixed(3),
+      difference: formatSignedDelta(color.saturation_std - 0.1, 3),
+      status:
+        color.saturation_std > 0.38
+          ? 'fail'
+          : color.saturation_std > 0.28
+          ? 'warn'
+          : 'match',
+    },
+  ];
 
   const toggleOverlay = (label: string) => {
     switch (label) {
@@ -133,14 +430,14 @@ export default function ForensicAnalysisSection({
             className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 ${
               isHighRisk
                 ? 'bg-[var(--red-tint)] text-[var(--red-text)]'
-                : isMediumRisk
+                : isAmberStatus
                 ? 'bg-[var(--orange-tint)] text-[var(--orange-text)]'
                 : 'bg-[var(--green-tint)] text-[var(--green-text)]'
             }`}
           >
             {isHighRisk ? (
               <AlertTriangle className="w-5 h-5 stroke-[1.5]" />
-            ) : isMediumRisk ? (
+            ) : isAmberStatus ? (
               <Info className="w-5 h-5 stroke-[1.5]" />
             ) : (
               <CheckCircle className="w-5 h-5 stroke-[1.5]" />
@@ -155,7 +452,7 @@ export default function ForensicAnalysisSection({
                 className={`text-xs font-mono px-2 py-0.5 rounded-[6px] font-medium ${
                   isHighRisk
                     ? 'bg-[var(--red-tint)] text-[var(--red-text)]'
-                    : isMediumRisk
+                    : isAmberStatus
                     ? 'bg-[var(--orange-tint)] text-[var(--orange-text)]'
                     : 'bg-[var(--green-tint)] text-[var(--green-text)]'
                 }`}
@@ -187,6 +484,8 @@ export default function ForensicAnalysisSection({
             </ul>
           </div>
         )}
+
+        <BaselineComparisonTable rows={overallComparisonRows} title="Overall Baseline Comparison" />
       </div>
 
       {/* EXIF & Visual Consistency (Cactus Mirage) */}
@@ -295,6 +594,8 @@ export default function ForensicAnalysisSection({
               ))}
             </div>
           )}
+
+          <BaselineComparisonTable rows={metadataComparisonRows} />
         </div>
       )}
 
@@ -389,6 +690,8 @@ export default function ForensicAnalysisSection({
               <dd className="font-mono text-[var(--label)] tabular-nums mt-0.5">{ela.std_error.toFixed(6)}</dd>
             </div>
           </dl>
+
+          <BaselineComparisonTable rows={elaComparisonRows} />
         </div>
 
         {/* Frequency Analysis */}
@@ -404,6 +707,7 @@ export default function ForensicAnalysisSection({
             mid={frequency.mid_freq_energy}
             high={frequency.high_freq_energy}
           />
+          <BaselineComparisonTable rows={freqComparisonRows} />
         </div>
       </div>
 
@@ -432,6 +736,8 @@ export default function ForensicAnalysisSection({
               </p>
             </div>
           )}
+
+          <BaselineComparisonTable rows={noiseComparisonRows} />
         </div>
 
         {/* JPEG Artifacts / Benford */}
@@ -464,11 +770,25 @@ export default function ForensicAnalysisSection({
                   </dd>
                 </div>
               </dl>
+              <BaselineComparisonTable rows={jpegComparisonRows} />
             </>
           ) : (
-            <p className="text-[14px] text-[var(--label-2)]">
-              Not a JPEG — compression analysis skipped
-            </p>
+            <div className="space-y-3">
+              <p className="text-[14px] text-[var(--label-2)]">
+                Not a JPEG — DCT compression comparison applies only to JPEG bitstreams
+              </p>
+              <BaselineComparisonTable
+                rows={[
+                  {
+                    metric: 'Container Format',
+                    authentic: 'JPEG (Camera DCT)',
+                    current: 'Non-JPEG (PNG/WebP)',
+                    difference: 'Skipped',
+                    status: 'warn',
+                  },
+                ]}
+              />
+            </div>
           )}
         </div>
       </div>
@@ -533,6 +853,8 @@ export default function ForensicAnalysisSection({
             </dd>
           </div>
         </dl>
+
+        <BaselineComparisonTable rows={colorComparisonRows} />
       </div>
 
       {/* Perceptual Hashes */}
