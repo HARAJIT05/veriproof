@@ -57,3 +57,4 @@ __pycache__/
 # agent configuration files (IDE/AI tool specific)
 CLAUDE.md
 AGENTS.md
+context.md
